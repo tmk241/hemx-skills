@@ -36,11 +36,10 @@ Before naming an API or changing architecture, inspect:
 3. the handler, router, state boundary, and focused tests;
 4. public README, crate Rustdoc, and tests for those exact versions.
 
-Hemx crates may version independently. In particular, do not assume
-`hemx-test` has the same version as the main `hemx` facade. Do not rely on a
-private example, an unpublished API, or copied generated output. This guidance
-targets Hemx 0.6 (`hemx-test` 0.7), Hemplate 0.5, `hemplate-runtime` 0.4 and
-`hemplate-fmt` 0.1.
+All Hemx packages share one version and pin each other exactly, and so do all
+Hemplate packages; update each set as a whole and never mix releases. Do not
+rely on a private example, an unpublished API, or copied generated output.
+This guidance targets Hemx 0.8 with Hemplate 0.6.
 
 If auth, persistence, transport, replay, conflict, or deployment behavior is
 not chosen, state the missing decision. Do not hide it behind a speculative
@@ -92,8 +91,22 @@ Write templates so the build accepts them on the first try:
 - `{+ ... +}` holds ordinary Rust (multi-line calls, trailing commas, struct
   literals, closures). `?`, `return`, `.await`, `unsafe`, and `break`/`continue`
   out of a template loop are rejected: prepare such values before rendering.
-- Resource names (`data-hemx-slot`, `-collection`, `-handle`, `-form`) are literal
-  attributes, never `+data-hemx-...` bindings.
+- Resource names (`data-hemx-slot`, `-collection`, `-handle`, `-form`) and
+  `data-hemx-root` are literal attributes, never `+data-hemx-...` bindings.
+  Names must be Rust identifiers that are not keywords.
+- Never write `data-hemx-build`, `__h` or `__b` yourself: the build generates
+  them and rejects authored ones.
+- `h-key` belongs on the element that carries `h-for`. A slot inside a keyed
+  loop is a row and must render its key on itself or an ancestor in the same
+  iteration: `+data-hemx-key="row.id"`.
+- A form declared more than once (`data-hemx-form="name"`) must declare the
+  same controls each time.
+- Nothing dynamic goes inside an SVG `<script>` or `<style>`; it is a compile
+  error because their text runs as code.
+- Partial navigation is opt-in: `data-hemx-boost` on a link, a GET form or an
+  element around them. `data-hemx-history="replace"` only replaces the history
+  entry instead of pushing one. POST forms are enhanced only with
+  `data-hemx-handle`.
 
 In application code:
 
@@ -102,6 +115,8 @@ In application code:
   documented response type;
 - derive a dedicated view model from authoritative application state;
 - use `Slot`, keyed slots, and generated helpers instead of numeric resource IDs;
+  move focus with the generated target's `.focus()` (keyed rows: `.focus(key)`),
+  navigate with `hemx::push(url)` or `hemx::replace(url)`;
 - preserve the browser-native contract: links keep `href`; forms keep their real
   `method` and `action`; controls keep names, labels, and relevant ARIA state;
 - add documented `data-hemx-*` source attributes for enhancement instead of
@@ -124,6 +139,8 @@ still disabled. Use a Boolean binding such as `+disabled="self.disabled"` to
 omit false. A whole dynamic attribute may hold an `Option`: `None` omits the
 attribute, `Some(value)` renders the value with its usual context checks (an
 `Option<String>` in `href` is still rejected). Verify rendered/browser state.
+In a form model, an optional field is `None` both when its control is absent
+and when it was submitted empty.
 
 A mutation form should still describe a real URL-encoded `POST`; the compiled
 template already carries the generated handle and the hidden `__h`/`__b` fields.
@@ -182,13 +199,16 @@ The dispatched event's `detail` is a `Uint8Array` of the payload bytes; decode
 it with a fatal UTF-8 `TextDecoder` and validate it before touching the island.
 
 For an Axum application, keep the reachable integration chain together: return
-`PageResponse::full(heml::render(&page))`; the typed `Html` carries its build and
-the response stamps the root and header itself. Serve the runtime with
+`PageResponse::full(heml::render(&page))`; rendered roots already carry their build (`data-hemx-build`) and the response
+names it in a header without rewriting HTML. Serve the runtime with
 `.merge(hemx_axum::runtime_route())`. Route each action with
 `hemx_axum::action(registry, Native::new("/", feedback))`: it answers enhanced
-requests with effects and native submissions with a 303 to the declared
-same-origin path, or a 422 feedback page rendered from the rejected input. Do not
-inspect `Accept` or `Referer` yourself. The registry comes from `#[hemx::app]`
+requests with effects and native submissions with a 303 to the last `Visit` the
+handler returns (`hemx::push(format!("/items/{id}"))`), else to the declared
+same-origin path. Rejected input and handler failures get the feedback page
+(422, or a declared failure response's status), never a success redirect. A
+`Visit` URL must be a same-origin path or an absolute HTTP(S) URL. Do not inspect
+`Accept` or `Referer` yourself. The registry comes from `#[hemx::app]`
 or `interactions(heml::BUILD_FINGERPRINT)`.
 The typed dispatch wrapper is `hemx_axum::Form<T>` (or imported `Form<T>`),
 implementing `FromInteractionForm`, not Axum's `FromRequest`. `hemx::Form<T>` is
@@ -215,7 +235,9 @@ Generated action forms include `__h` and the build field `__b`. Registry
 dispatch rejects missing/different builds with 409 before handlers run. Manual
 `InteractionForm` dispatch must first call
 `form.require_build(heml::BUILD_FINGERPRINT)?`. Extraction rejects cross-site
-requests (and same-site by default) with 403; missing `Sec-Fetch-Site` passes.
+requests (and same-site by default) with 403; without `Sec-Fetch-Site`, a request
+whose `Origin` does not name the requested host is rejected too, so a reverse
+proxy must forward `Host`.
 These are not authentication, authorization, or complete CSRF protection. Keep
 application security/body limits and explicit stale-page recovery; do not retry
 an ambiguous mutation.
@@ -245,6 +267,14 @@ field feedback, form feedback, local retry, navigation, or terminal failure.
 Keep infrastructure error sources for diagnostics, but never render raw internal
 error text or turn failure into an empty success effect.
 
+## Localize through the owned state
+
+Read the application's message catalog and locale selection contract. Render
+complete localized messages and plural, number and date formats from their
+owner; keep generated handles, domain codes and protocol fields
+locale-independent. Do not concatenate translated fragments or add a client
+translation state graph.
+
 ## Respect the runtime and wire boundaries
 
 Hemplate separates host compilation from target rendering:
@@ -267,10 +297,11 @@ For Hemx transport:
 - use fallible `batch.to_wire()?` and respect producer/browser byte and item
   limits; do not turn an encoding failure into invalid bytes or empty success;
 - `data-hemx-ws` is rejected; a custom socket feeds canonical bytes to
-  `window.hemx.applyBatch` and owns connection lifecycle and recovery;
+  `window.hemx.applyBatch(bytes, root)` with the connected root element and
+  owns connection lifecycle and recovery;
 - reject malformed or incompatible payloads instead of guessing a fallback;
-- keep effects scoped to the current generated root and let the page adapter
-  attach its build marker instead of writing one into the template;
+- keep effects scoped to the current generated root; rendering supplies each
+  root's build marker, so never author that marker in a template;
 - use `InteractionRequest`/generated form dispatch for supported form and file
   inputs rather than bypassing media-type and body-limit handling;
 - preserve the canonical `data-hemx-*` runtime vocabulary emitted by the build
@@ -290,7 +321,8 @@ connection instead of reconnecting; end with an error to keep reconnection.
 
 SSE coalescing is lossless: it preserves every operation in order, saving
 envelopes/framing, not HTML payload or DOM operations. Side effects or differing
-builds are barriers; runs over wire budgets retain their original frames.
+builds are barriers; a batch that would exceed the wire budget starts the next
+frame.
 A coalesced frame is one batch: application failure stops its remaining effects.
 Supply valid transitions and replay/snapshot recovery; do not claim slow clients
 skip intermediate updates or that a failed batch rolls back earlier effects.
