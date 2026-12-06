@@ -39,7 +39,7 @@ Before naming an API or changing architecture, inspect:
 All Hemx packages share one version and pin each other exactly, and so do all
 Hemplate packages; update each set as a whole and never mix releases. Do not
 rely on a private example, an unpublished API, or copied generated output.
-This guidance targets Hemx 0.8 with Hemplate 0.6.
+This guidance targets Hemx 0.9 with Hemplate 0.6.
 
 If auth, persistence, transport, replay, conflict, or deployment behavior is
 not chosen, state the missing decision. Do not hide it behind a speculative
@@ -175,7 +175,8 @@ rendering; a typed URL occupies the entire attribute. A fixed safe prefix such
 as `/users/` also permits escaped text interpolation. A checked `Url` does not
 approve a destination or authorize code loading. Move dynamic data out of
 `on*`, `style`, and `srcdoc` into data attributes/classes. Use
-`hemx_axum::RuntimeScript` for interpolated `<script src>`; plain strings and
+`hemx_js::RuntimeScript` (re-exported as `hemx_axum::RuntimeScript`) for
+interpolated `<script src>`; plain strings and
 navigation URLs do not meet that resource context. Do not silence context errors
 with unchecked trust constructors. Raw HTML remains an explicit typed trust
 boundary with a known producer. Keep application URL policy and CSP as
@@ -197,6 +198,25 @@ business state. Verify identity and cleanup across morphs, replacements, and
 navigation rather than assuming those paths are interchangeable.
 The dispatched event's `detail` is a `Uint8Array` of the payload bytes; decode
 it with a fatal UTF-8 `TextDecoder` and validate it before touching the island.
+
+Do not scan the document or add a `MutationObserver` to learn that a batch, a
+row or a navigation brought an element in, changed it or removed it: make it a
+custom element and use `connectedCallback`, `attributeChangedCallback` and
+`disconnectedCallback`. Mark it `data-hemx-island` only when browser code owns
+its attributes and children. State that belongs to a page (a fetch in flight,
+a subscription) is dropped on the root's `hemx:navigated` event; a boosted
+navigation morphs the root, so a surviving element does not say which page it
+belongs to. React to one submission failing through `hemx:error`'s
+`detail.source` (the form, trigger or link that asked; `null` for streams and
+`applyBatch`), not by guessing from the code alone.
+
+Prefer what the runtime already does over an island: a form that saves on a
+choice declares `data-hemx-on="change submit"`; a search that follows typing is
+a boosted GET form with `data-hemx-on="input submit"` and
+`data-hemx-debounce` (a response that renders what the request submitted keeps
+what was typed since); a link to a place on the same page is a plain
+`href="#id"`; a component shared by several crates is a marker-free Hemplate
+view in a crate of its own.
 
 For an Axum application, keep the reachable integration chain together: return
 `PageResponse::full(heml::render(&page))`; rendered roots already carry their build (`data-hemx-build`) and the response
@@ -292,6 +312,10 @@ For Hemx transport:
   application version string;
 - return `EffectResponse` through `hemx-axum` or generated dispatch rather than
   inventing an effect media type;
+- for a transport without Axum (a Worker, a service worker), wrap
+  `hemx::interaction` (`admits`, `Submission`, `require_build`,
+  `accepts_effects`, `native_location`, the header and field names) instead of
+  re-implementing the protocol from documentation;
 - use canonical `EffectBatch` ABI-3 bytes for SSE or application-owned
   sockets; rebuild templates, server, and runtime together, as ABI 2 is rejected;
 - use fallible `batch.to_wire()?` and respect producer/browser byte and item
