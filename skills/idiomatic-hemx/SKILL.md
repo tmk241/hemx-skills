@@ -39,7 +39,7 @@ Before naming an API or changing architecture, inspect:
 All Hemx packages share one version and pin each other exactly, and so do all
 Hemplate packages; update each set as a whole and never mix releases. Do not
 rely on a private example, an unpublished API, or copied generated output.
-This guidance targets Hemx 0.9 with Hemplate 0.6.
+This guidance targets Hemx 0.10 with Hemplate 0.6.
 
 If auth, persistence, transport, replay, conflict, or deployment behavior is
 not chosen, state the missing decision. Do not hide it behind a speculative
@@ -216,7 +216,10 @@ a boosted GET form with `data-hemx-on="input submit"` and
 `data-hemx-debounce` (a response that renders what the request submitted keeps
 what was typed since); a link to a place on the same page is a plain
 `href="#id"`; a component shared by several crates is a marker-free Hemplate
-view in a crate of its own.
+view in a crate of its own. A partial navigation already shows the next page
+from its top, returns to the kept place through history, and focuses the
+page's `autofocus` element: do not script those, and put `autofocus` on the
+field a page should start in instead of a `focus()` effect beside a `Visit`.
 
 For an Axum application, keep the reachable integration chain together: return
 `PageResponse::full(heml::render(&page))`; rendered roots already carry their build (`data-hemx-build`) and the response
@@ -315,7 +318,10 @@ For Hemx transport:
 - for a transport without Axum (a Worker, a service worker), wrap
   `hemx::interaction` (`admits`, `Submission`, `require_build`,
   `accepts_effects`, `native_location`, the header and field names) instead of
-  re-implementing the protocol from documentation;
+  re-implementing the protocol from documentation; judge the sender with
+  `RequestSite::Http` on a server and `RequestSite::ServiceWorker` in a
+  service worker, which sees neither `Sec-Fetch-Site` nor `Origin` and must
+  refuse a generated form that arrives as a navigation;
 - use canonical `EffectBatch` ABI-3 bytes for SSE or application-owned
   sockets; rebuild templates, server, and runtime together, as ABI 2 is rejected;
 - use fallible `batch.to_wire()?` and respect producer/browser byte and item
