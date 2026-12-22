@@ -39,7 +39,7 @@ Before naming an API or changing architecture, inspect:
 All Hemx packages share one version and pin each other exactly, and so do all
 Hemplate packages; update each set as a whole and never mix releases. Do not
 rely on a private example, an unpublished API, or copied generated output.
-This guidance targets Hemx 0.10 with Hemplate 0.6.
+This guidance targets Hemx 0.11 with Hemplate 0.7.
 
 If auth, persistence, transport, replay, conflict, or deployment behavior is
 not chosen, state the missing decision. Do not hide it behind a speculative
@@ -53,7 +53,7 @@ Classify the requested behavior before writing code.
 
 | User-visible behavior | Default path |
 | --- | --- |
-| Full page or navigation | real link or GET form -> application query -> `PageResponse::full(heml::render(&page))` |
+| Full page or navigation | real link or GET form under `data-hemx-boost` -> application query -> `PageResponse::full(heml::render(&page))` |
 | Form or control interaction | native form/control semantics -> generated form/handle -> `#[hemx::handler]` -> command -> generated target effect, routed with `hemx_axum::action` |
 | Reusable presentation | typed Hemplate view, composed from nested views |
 | Group of checked handlers | `#[hemx::component]` against the generated component contract |
@@ -199,16 +199,19 @@ navigation rather than assuming those paths are interchangeable.
 The dispatched event's `detail` is a `Uint8Array` of the payload bytes; decode
 it with a fatal UTF-8 `TextDecoder` and validate it before touching the island.
 
-Do not scan the document or add a `MutationObserver` to learn that a batch, a
-row or a navigation brought an element in, changed it or removed it: make it a
-custom element and use `connectedCallback`, `attributeChangedCallback` and
-`disconnectedCallback`. Mark it `data-hemx-island` only when browser code owns
-its attributes and children. State that belongs to a page (a fetch in flight,
-a subscription) is dropped on the root's `hemx:navigated` event; a boosted
-navigation morphs the root, so a surviving element does not say which page it
-belongs to. React to one submission failing through `hemx:error`'s
-`detail.source` (the form, trigger or link that asked; `null` for streams and
-`applyBatch`), not by guessing from the code alone.
+Do not add a `MutationObserver` to follow what Hemx does. Pick by the question:
+
+| Question | Answer |
+| --- | --- |
+| This element came, changed or went | custom element: `connectedCallback`, `attributeChangedCallback`, `disconnectedCallback` |
+| The page may show something else now | `hemx:applied` on the root; look at the document there |
+| My form was answered | `hemx:applied` or `hemx:error` whose `detail.source` is that form; never watch `aria-busy` |
+| Another page is shown | `hemx:navigated`; drop fetches and subscriptions of the page before |
+
+Mark an element `data-hemx-island` only when browser code owns its attributes
+and children. A navigation morphs the root, so a surviving element does not say
+which page it belongs to, and what a script added to the root outside an island
+is gone.
 
 Prefer what the runtime already does over an island: a form that saves on a
 choice declares `data-hemx-on="change submit"`; a search that follows typing is
@@ -221,6 +224,42 @@ from its top, returns to the kept place through history, and focuses the
 page's `autofocus` element: do not script those, and put `autofocus` on the
 field a page should start in instead of a `focus()` effect beside a `Visit`.
 
+## Navigate with Hemx, do not rebuild it
+
+Put `data-hemx-boost` on the root (or a wrapper in it), not on single forms:
+every same-origin link and GET form inside then navigates partially, and each
+still works without JavaScript. An application that boosts nothing ends up
+scripting what a boosted one gets: return to the kept place through Back, a new
+page from its top, focus on `autofocus`, late answers dropped.
+
+- Put everything that differs between pages **inside** the root: the current
+  item of a navigation bar, counters, error outlets. A page answer updates the
+  whole root and nothing outside it but the title.
+- Pages with a different frame around the root give it another name
+  (`data-hemx-root="reader"`); links between them then load natively.
+- No slot around the whole page is needed. Slots, rows and forms are for effects
+  that change a part; slot names need to be unique only in their template.
+- A trigger that belongs to one page (refresh this room) sits in a slot, row or
+  generated form, so its late answer ends with the page. Outside of them it counts
+  as shell and goes on.
+- An action whose result is another view returns only a `Visit`
+  (`hemx::push`/`replace`); do not also put that view, which fetches it twice.
+  An action that changes a part returns effects for that part, not a `Visit` to
+  the page it is on.
+- Real 404 and 403 pages keep their status; the runtime shows them.
+
+## Say no in the person's words
+
+A handler refuses with `HandlerFailure::refused(status, text)`; both the
+document and the error outlet show `text`, so take it from the message catalog.
+Use `refused_on_page(text, effects, context)` to show it beside a field, and
+`internal(diagnostic)` for what broke, which no page quotes. Translate the other
+outlet texts in one `hemx:error` listener by `detail.code`, and leave
+`HEMX_REFUSED` alone: it already speaks the application's words. Match on
+`Problem` in the native feedback instead of printing it.
+
+## Wire the Axum application
+
 For an Axum application, keep the reachable integration chain together: return
 `PageResponse::full(heml::render(&page))`; rendered roots already carry their build (`data-hemx-build`) and the response
 names it in a header without rewriting HTML. Serve the runtime with
@@ -229,7 +268,7 @@ names it in a header without rewriting HTML. Serve the runtime with
 requests with effects and native submissions with a 303 to the last `Visit` the
 handler returns (`hemx::push(format!("/items/{id}"))`), else to the declared
 same-origin path. Rejected input and handler failures get the feedback page
-(422, or a declared failure response's status), never a success redirect. A
+(422, a refusal's status, or 500), never a success redirect. A
 `Visit` URL must be a same-origin path or an absolute HTTP(S) URL. Do not inspect
 `Accept` or `Referer` yourself. The registry comes from `#[hemx::app]`
 or `interactions(heml::BUILD_FINGERPRINT)`.
@@ -240,9 +279,8 @@ a form resource token, not that wrapper. `InteractionRequest` and
 register numeric handles.
 
 One handler serves both representations through the adapter; keep validation
-and the single mutation operation inside it. Enhanced validation errors need a
-canonical effect response rendering that feedback, not an HTTP failure the
-runtime cannot apply. Preserve values and test focus/announcements on failure.
+and the single mutation operation inside it. An enhanced validation error that belongs to a field is
+a `refused_on_page`; one that needs only words is a `refused`. Preserve values and test focus/announcements on failure.
 Native constraint validation and `submit` cancellation remain valid.
 
 A failed enhanced POST is never replayed as a native POST, because the command
@@ -384,7 +422,8 @@ Choose the cheapest boundary that can expose the real failure.
 | Template layout | `hemplate-fmt --check templates` (the build enforces it) |
 | Static page or fragment structure | `HtmlInspector`, `target_html_document`, or `target_html_fragment` |
 | Generated target/handle markers | `HtmlInspector::assert_target` / `assert_handle` |
-| Axum route, middleware, headers, status, body, runtime asset, or native form fallback | enable `hemx-test`'s `axum` feature and use `hemx_test::axum` against a real `Router` |
+| Axum route, middleware, headers, status, body, runtime asset | enable `hemx-test`'s `axum` feature and use `hemx_test::axum` against a real `Router` |
+| One action for both representations | `post(url).form(handle, heml::BUILD_FINGERPRINT, fields)` as a document sends it, the same with `.enhanced()` as the runtime does; `effects()` or `refusal()` reads the answer |
 | Process startup, readiness, socket, logs, cleanup | `TestProcess::builder` |
 | JavaScript application, enhanced form submission, batch ordering and failure boundaries, generated history navigation, island event handoff, focus, layout, SSE/WebSocket reconciliation | focused real-browser test in Firefox, Chromium and WebKit (Safari has no `moveBefore` yet: a row holding focus is not moved there) |
 | Portable target boundary | compile the actual consumer for its target and inspect the normal dependency graph |
