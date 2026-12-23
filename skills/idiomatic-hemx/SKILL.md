@@ -121,7 +121,12 @@ In application code:
   `method` and `action`; controls keep names, labels, and relevant ARIA state;
 - add documented `data-hemx-*` source attributes for enhancement instead of
   replacing those native semantics or hand-authoring runtime markers;
-- use plain CSS and stable semantic attributes for appearance.
+- use plain CSS and stable semantic attributes for appearance. Never select by a
+  resource name (`[data-hemx-slot="…"]`, `-collection`, `-form`, `-handle`):
+  lowering replaces the names with IDs, so the selector silently matches nothing.
+  Use a class; scripts may also use an own attribute or a custom element;
+- let the server normalise a field on `change` or `submit`, not while it is typed:
+  its value replaces what was typed since the request, caret included.
 
 For collections, use the generated target's `set(&rows)` to declare
 complete content, or `transition(before, after, changed)` with both key orders
