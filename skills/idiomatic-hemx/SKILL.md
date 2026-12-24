@@ -223,7 +223,9 @@ choice declares `data-hemx-on="change submit"`; a search that follows typing is
 a boosted GET form with `data-hemx-on="input submit"` and
 `data-hemx-debounce` (a response that renders what the request submitted keeps
 what was typed since); a link to a place on the same page is a plain
-`href="#id"`; a component shared by several crates is a marker-free Hemplate
+`href="#id"`; an endless list is a boosted GET form with `data-hemx-revealed`
+and `data-hemx-history="replace"` around a real link to its next page, whose
+answer renders the longer list and a form with a new `id` (Hemx 0.11.3 or later); a component shared by several crates is a marker-free Hemplate
 view in a crate of its own. A partial navigation already shows the next page
 from its top, returns to the kept place through history, and focuses the
 page's `autofocus` element: do not script those, and put `autofocus` on the
