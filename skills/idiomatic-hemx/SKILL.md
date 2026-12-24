@@ -121,7 +121,11 @@ In application code:
   `method` and `action`; controls keep names, labels, and relevant ARIA state;
 - add documented `data-hemx-*` source attributes for enhancement instead of
   replacing those native semantics or hand-authoring runtime markers;
-- use plain CSS and stable semantic attributes for appearance. Never select by a
+- use plain CSS and stable semantic attributes for appearance. Fold with `<details>` and ask with
+  `<dialog>`: what a person opened stays open through updates, closes with another
+  page and with the answer to a press inside, and `open` in the markup keeps it, as
+  beside a problem (Hemx 0.11.4 or later). Give repeated items a key or `id`.
+  Never select by a
   resource name (`[data-hemx-slot="…"]`, `-collection`, `-form`, `-handle`):
   lowering replaces the names with IDs, so the selector silently matches nothing.
   Use a class; scripts may also use an own attribute or a custom element;
